@@ -189,25 +189,42 @@ def t_sampler(r, plt):
     ax[0].legend(frameon=False, ncol=2)
     save_fig(r, fig, "F1_toy_joint")
     rd = v.get("rounds", {})
-    chk = [["tokenizer: chat template / token IDs on all prompts", f"{v['tokenizer']['chat_template_mismatches']} / "
-            f"{v['tokenizer']['token_id_mismatches']} mismatches ({v['tokenizer']['n_prompts']} prompts)"],
-           ["split-prefill equivalence: max |dp|", f"{v['split_prefill']['max_abs_prob_diff']:.2e}"],
+    ok = lambda b: "pass" if b else "FAIL"
+    tk, sp, cc = v["tokenizer"], v["split_prefill"], v["cache_consistency"]
+    # FP16 tolerance for the probability checks: the split-prefill gap is shown to be FP16 rounding by D3 (FP32 run)
+    d3 = r.j("diagnostics", "split.json")
+    fp32_max = max((x["max_abs_prob_diff"] for x in d3["runs"]["float32"]["rows"]), default=None) if d3 and "float32" in d3.get("runs", {}) else None
+    split_verdict = (f"pass: FP16 rounding (D3: FP32 max {fp32_max:.1e}, argmax agreement 1.0)" if fp32_max is not None and fp32_max < 1e-4
+                     else "inspect (no FP32 check)")
+    chk = [["tokenizer: chat template / token IDs on all prompts", f"{tk['chat_template_mismatches']} / "
+            f"{tk['token_id_mismatches']} mismatches ({tk['n_prompts']} prompts)", "0 mismatches (gated)",
+            ok(tk["chat_template_mismatches"] == 0 and tk["token_id_mismatches"] == 0)],
+           ["split-prefill equivalence: max |dp|", f"{sp['max_abs_prob_diff']:.2e}",
+            "FP16 rounding only, i.e. vanishes in FP32 (D3)", split_verdict],
            ["cache consistency in the sampler: max |dp| target / draft",
-            f"{v['cache_consistency']['target_max_err']:.2e} / {v['cache_consistency']['draft_max_err']:.2e}"],
+            f"{cc['target_max_err']:.2e} / {cc['draft_max_err']:.2e}", "no larger than the split-prefill FP16 gap",
+            ok(max(cc["target_max_err"], cc["draft_max_err"]) <= sp["max_abs_prob_diff"])],
            ["fully accepted rounds (draft = target): acceptance, bonus rounds",
-            f"{rd['draft_equals_target']['acceptance']:.4f}, {rd['draft_equals_target']['bonus']}"],
+            f"{rd['draft_equals_target']['acceptance']:.4f}, {rd['draft_equals_target']['bonus']}", "acceptance 1, bonus > 0",
+            ok(rd["draft_equals_target"]["acceptance"] == 1.0 and rd["draft_equals_target"]["bonus"] > 0)],
            ["one-token rounds (flattened draft): rounds with 0 accepted", f"{rd['flat_draft']['zero_acceptance_rounds']} of "
-            f"{rd['flat_draft']['rounds']}"],
-           ["final-token truncation (caps 1, 2, 5, 7, 11; gamma 4)", str(all(x["ok"] for x in rd["final_token_truncation"]))],
-           ["EOS handling (20 short-form runs)", str(rd["eos"]["all_ok"])],
-           ["padding: left-padded batch vs single, max |dp|", f"{v['padding']['left_padded_batch_vs_single_max_abs_prob_diff']:.2e}"]]
+            f"{rd['flat_draft']['rounds']}", "every round", ok(rd["flat_draft"]["zero_acceptance_rounds"] == rd["flat_draft"]["rounds"])],
+           ["final-token truncation (caps 1, 2, 5, 7, 11; gamma 4)", str(all(x["ok"] for x in rd["final_token_truncation"])),
+            "exact length at every cap (gated)", ok(all(x["ok"] for x in rd["final_token_truncation"]))],
+           ["EOS handling (20 short-form runs)", str(rd["eos"]["all_ok"]), "stop at EOS, no EOS inside (gated)", ok(rd["eos"]["all_ok"])],
+           ["padding: left-padded batch vs single, max |dp|", f"{v['padding']['left_padded_batch_vs_single_max_abs_prob_diff']:.2e}",
+            "documentation only (samplers run batch 1, never pad)", "n/a"]]
     for c in v.get("real_consistency", []):
-        chk.append([f"real model target vs speculative, {c['prompt']}: first token / 3-token joint p",
-                    f"{c['first_token']['p_value']:.3f} / {c['three_token_joint']['p_value']:.3f}"])
-    write_table(r, "T2_validation_checks", ["Check", "Result"], chk,
+        p1, p3 = c["first_token"]["p_value"], c["three_token_joint"]["p_value"]
+        chk.append([f"real model target vs speculative, {c['prompt']}: first token / 3-token joint p", f"{p1:.3f} / {p3:.3f}",
+                    "p >= 0.01 for both", ok(p1 >= 0.01 and p3 >= 0.01)])
+    chk.append(["toy Markov chi-square (T1): correct sampler kept, negative control rejected",
+                str(v["toy_chi2"]["passed"]), "p >= 0.01 / p < 0.01 (gated)", ok(v["toy_chi2"]["passed"])])
+    write_table(r, "T2_validation_checks", ["Check", "Result", "Criterion", "Verdict"], chk,
                 "Real-model checks run before any timing. dp = absolute difference of next-token probabilities. The "
                 "real-model consistency rows compare 400 target-only with 400 speculative samples per prompt (chi-square "
-                "homogeneity; large p = no detectable difference).")
+                "homogeneity; large p = no detectable difference). '(gated)': the check also sets validation.json "
+                "'passed', without which the timing steps refuse to run; the other criteria are applied here, from the saved values.")
 
 
 # ============================================================================================ distillation
@@ -497,7 +514,11 @@ def t_spec(r, plt):
                                             "Latency ms spec / target", "Peak GiB spec / target", "EOS share spec / target"], rows,
                 "120 prompts x 2 paired repetitions, EOS-aware 64-token cap, temperature 1. Per-run speedup = adjacent "
                 "target-only time / speculative time (same prompt, repetition and seed); a prompt's speedup is the mean "
-                "over its repetitions. 95% CIs: bootstrap over prompts (10,000 resamples; repetitions stay together).")
+                "over its repetitions. 95% CIs: bootstrap over prompts (10,000 resamples; repetitions stay together). "
+                "Peak GiB: the target and the draft are both loaded in the benchmark process, so the target-only value "
+                "is not a standalone target footprint. The benchmarks of different drafts ran two at a time (one per "
+                "T4, sharing the host); speedups are paired with adjacent target-only runs in the same process, so "
+                "they are comparable, while absolute ms / tok/s carry that shared-host load.")
     # paired comparisons between drafts (same prompts, repetitions and seeds): prompt bootstrap
     rows, pc = [], {}
     for g in r.cfg["eval"]["gammas"]:
@@ -792,7 +813,11 @@ def t_quality(r, plt):
                     "Savings are per-request differences on the 120-prompt, 64-token benchmark: per-request time = mean "
                     "target-only time (pooled over the two benchmarks) / the draft's measured total-time speedup. These are "
                     "point estimates: where the paired speedup difference in T11b has a 95% CI that includes 0, the saving "
-                    "and its break-even count are not supported by the data. The OSD column "
+                    "and its break-even count are not supported by the data. The speedup here is the total-time ratio "
+                    "(sum of target time / sum of speculative time, dominated by long math runs), while T11b averages "
+                    "per-prompt ratios with every prompt weighted equally, so the two can differ in sign (e.g. on-policy "
+                    "s6304 vs original). Each off-policy run prepared its own teacher pool (counted in full per seed); "
+                    "a pool shared across seeds would roughly halve the off-policy cost. The OSD column "
                     "(Liu et al., 2024) removes the teacher-scoring cost, which an online deployment gets for free from "
                     "the target's verification logits; it is a what-if, not a measured method.")
     # EOS / truncation in the speed benchmark

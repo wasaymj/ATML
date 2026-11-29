@@ -6,9 +6,9 @@ notebook.
 
 | Task | Folder | Status | Reproduce |
 |---|---|---|---|
-| 1. Pruning and weight-only quantization of Qwen2.5-1.5B (magnitude, Wanda, nonuniform Wanda, 2:4; RTN, AWQ-style, mixed precision) | [`Task 1/`](Task%201/README.md) | implemented | [`Task 1/README.md`](Task%201/README.md#reproduce) |
-| 2. Exact/tiled/SDPA attention; MQAR with dense, window, linear, dilated and delta-rule attention; KV-cache eviction, quantization and hybrid at a matched INT4 budget | [`Task 2/`](Task%202/README.md) | implemented | [`Task 2/README.md`](Task%202/README.md#reproduce) |
-| 3. Exact speculative sampling (Qwen2.5-1.5B target, 0.5B draft); off-/on-policy forward-KL LoRA distillation; prefix-bank alignment and speculative-execution cost analysis | [`Task 3/`](Task%203/README.md) | implemented | [`Task 3/README.md`](Task%203/README.md#reproduce) |
+| 1. Pruning and weight-only quantization of Qwen2.5-1.5B (magnitude, Wanda, nonuniform Wanda, 2:4; RTN, AWQ-style, mixed precision) | [`Task 1/`](Task%201/README.md) | complete (run on Kaggle; results in `results/`) | [`Task 1/README.md`](Task%201/README.md#reproduce) |
+| 2. Exact/tiled/SDPA attention; MQAR with dense, window, linear, dilated and delta-rule attention; KV-cache eviction, quantization and hybrid at a matched INT4 budget | [`Task 2/`](Task%202/README.md) | complete (run on Kaggle; results in `results/`) | [`Task 2/README.md`](Task%202/README.md#reproduce) |
+| 3. Exact speculative sampling (Qwen2.5-1.5B target, 0.5B draft); off-/on-policy forward-KL LoRA distillation; prefix-bank alignment and speculative-execution cost analysis | [`Task 3/`](Task%203/README.md) | complete (run on Kaggle; results in `results/`) | [`Task 3/README.md`](Task%203/README.md#reproduce) |
 
 ## Common conventions
 * Seed 6304. Every run records package versions, GPU, git commit, model revision and config hash

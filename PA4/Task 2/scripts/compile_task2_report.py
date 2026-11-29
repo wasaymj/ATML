@@ -558,7 +558,12 @@ def c_tables(r, plt):
                                   "Peak allocated GiB"], sysrows,
                 "Means over prompts. Quantized caches are fake-quantized (dequantized FP16 in GPU memory) before ordinary "
                 "SDPA, so allocated memory is not reduced; eviction happens after a full prefill, so the prefill peak is "
-                "unchanged (see prefill_peak_allocated in per_prompt.jsonl.gz). Decode-time cache beyond context = live cache "
+                "unchanged (see prefill_peak_allocated in per_prompt.jsonl.gz). Peak allocated is measured from the start "
+                "of each cache's run: the FP16 row also holds the still-live prefill cache (~0.10 GiB, one FP16 context), "
+                "so the comparable FP16 figure is ~3.29 GiB, the same as the INT4 and hybrid caches. Every run also "
+                "clones its cache for teacher forcing: ~107 MiB for the full-length FP16 / INT4 / hybrid caches, ~31 MiB "
+                "for the eviction caches, so the eviction caches' lower peak reflects their fewer stored tokens twice. "
+                "Decode-time cache beyond context = live cache "
                 "bytes at the end of generation minus the context cache (shared suffix + generated tokens): FP16 for the "
                 "FP16, eviction and hybrid caches; the two INT4 caches also quantize every completed 64-token block of "
                 "these appended tokens, so their component is smaller (token-wise INT4 generates more tokens, hence 0.51 "
@@ -880,7 +885,11 @@ def d_c_tables(r, plt):
                 f"FP16 suffix queries against the arm's context keys, mean over layers, heads and suffix positions (FP16: "
                 f"evidence mass {f3(np.mean(fp['evidence_mass_fp16']), 3) if fp else '-'}, token-0 mass "
                 f"{f3(np.mean(fp['token0_mass_fp16']), 3) if fp else '-'}). Extra FP16 MiB: bytes the arm keeps beyond the "
-                f"INT4 layout (diagnostic arms are not budget-matched).")
+                f"INT4 layout (diagnostic arms are not budget-matched). Compare D8 rows only with each other, not with "
+                f"C1: here the appended suffix/generated tokens stay FP16 (C1's INT4 caches also quantize completed "
+                f"64-token blocks of them), which lowers the post-prefill KL and mean gold NLL of the token-wise arm "
+                f"(6.32 -> 5.59; 23.9 -> 21.8), and D8 reports the median NLL (20.7). The greedy cap (12 here, 32 in C1) "
+                f"affects only the generated answer, not the KL or the teacher-forced NLL.")
     ks = d["key_stats_by_layer"]
     write_table(r, "D9_key_channel_statistics", ["Layer", "max |channel mean| / median channel SD",
                                                  "Token-wise INT4 step / median channel SD",

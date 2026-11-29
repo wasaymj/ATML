@@ -1,0 +1,3 @@
+# keep configs byte-identical on every OS: run records hash the raw config file
+*.yaml text eol=lf
+*.yml text eol=lf
